@@ -6,7 +6,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="NutriLens AI">
-    <title>NutriLens AI - 食事・カロリー管理（クラウド同期版）</title>
+    <title>NutriLens AI - 食事・カロリー管理（写真・クラウド同期版）</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/lucide@latest"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -144,7 +144,7 @@
                     </button>
                     <button id="tabManualBtn" onclick="switchInputMode('manual')" class="tab-inactive py-2 px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition">
                         <i data-lucide="pen-line" class="w-4 h-4"></i>
-                        <span>手入力で記録</span>
+                        <span>手入力・履歴</span>
                     </button>
                 </div>
 
@@ -173,7 +173,7 @@
                             </div>
                             <div class="text-xs text-slate-500">
                                 <p class="font-semibold text-slate-700 text-sm">食事の写真を撮影または選択</p>
-                                <p class="mt-0.5">写真はGoogleドライブ（NutriLens_Photos）に自動保存されます</p>
+                                <p class="mt-0.5 text-emerald-700 font-medium">写真はGoogleドライブ（NutriLens_Photos）に自動保存されます</p>
                             </div>
                         </div>
 
@@ -204,18 +204,33 @@
                     </button>
                 </div>
 
-                <!-- MODE 2: MANUAL ENTRY -->
+                <!-- MODE 2: MANUAL ENTRY + FREQUENT HISTORY -->
                 <div id="manualModeArea" class="hidden space-y-3.5">
+                    
+                    <!-- Frequent / Recent History Picker -->
+                    <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/80 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                                <i data-lucide="history" class="w-3.5 h-3.5 text-emerald-600"></i>
+                                <span>履歴から選ぶ（よく使う順・新しい順）</span>
+                            </span>
+                            <span id="historyPickCount" class="text-[10px] text-slate-400">0件</span>
+                        </div>
+                        <div id="frequentHistoryList" class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto pr-1">
+                            <!-- Frequent items rendered here -->
+                        </div>
+                    </div>
+
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">料理名・食品名 <span class="text-rose-500">*</span></label>
                         <div class="flex gap-2">
-                            <input type="text" id="manualName" placeholder="例：サラダチキンと玄米おにぎり1個" class="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                            <input type="text" id="manualName" oninput="renderFrequentHistory()" placeholder="例：コーヒー、サラダチキン（入力で履歴絞込）" class="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
                             <button type="button" onclick="estimateManualByAI()" id="aiEstimateTextBtn" class="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold whitespace-nowrap flex items-center gap-1 transition" title="料理名からAIで栄養素を自動入力">
                                 <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
                                 <span>AI自動計算</span>
                             </button>
                         </div>
-                        <p class="text-[11px] text-slate-400 mt-1">※料理名を入れて「AI自動計算」を押すと、写真なしでも栄養素を推定できます</p>
+                        <p class="text-[11px] text-slate-400 mt-1">※上の履歴からタップすると自動入力されます（API不要・無料）</p>
                     </div>
 
                     <div class="grid grid-cols-2 gap-3">
@@ -239,7 +254,7 @@
 
                     <div>
                         <label class="block text-xs font-bold text-slate-600 mb-1">メモ（任意）</label>
-                        <input type="text" id="manualMemo" placeholder="例：コンビニで購入、間食プロテインバー" class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                        <input type="text" id="manualMemo" placeholder="例：ブラック、コンビニで購入" class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500">
                     </div>
 
                     <button type="button" id="saveManualBtn" onclick="saveManualMeal()" class="w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm flex items-center justify-center gap-2 transition">
@@ -560,12 +575,13 @@
         let currentBase64Image = null;
         let detectedItems = [];
         let allRecordsCache = [];
+        let frequentItemsCache = [];
         let pfcChartInstance = null;
 
         // --- Date Normalization Helper ---
         function normalizeDateStr(val) {
             if (!val) return '';
-            const s = String(val).trim();
+            const s = String(val).trim().replace(/^'/, '');
             if (s.includes('T')) {
                 const dt = new Date(s);
                 if (!isNaN(dt.getTime())) {
@@ -604,6 +620,7 @@
                 date: normalizeDateStr(r.date)
             }));
             renderDailyView();
+            renderFrequentHistory();
 
             await syncFromCloud(false);
         });
@@ -650,6 +667,92 @@
                     }
                 }
             } catch {}
+        }
+
+        // --- Frequent / Recent History Picker (Frequency DESC, then Recency DESC) ---
+        function buildFrequentItems() {
+            const map = new Map();
+            allRecordsCache.forEach(r => {
+                const name = (r.name || '').trim();
+                if (!name) return;
+                const ts = r.createdAt ? new Date(r.createdAt).getTime() : new Date(normalizeDateStr(r.date)).getTime() || 0;
+                if (!map.has(name)) {
+                    map.set(name, {
+                        name: name,
+                        count: 1,
+                        lastUsed: ts,
+                        calories: Number(r.calories) || 0,
+                        protein: Number(r.protein) || 0,
+                        fat: Number(r.fat) || 0,
+                        carbs: Number(r.carbs) || 0,
+                        memo: r.memo || ''
+                    });
+                } else {
+                    const entry = map.get(name);
+                    entry.count += 1;
+                    // Update nutrition values to the most recently used record
+                    if (ts >= entry.lastUsed) {
+                        entry.lastUsed = ts;
+                        entry.calories = Number(r.calories) || 0;
+                        entry.protein = Number(r.protein) || 0;
+                        entry.fat = Number(r.fat) || 0;
+                        entry.carbs = Number(r.carbs) || 0;
+                        entry.memo = r.memo || '';
+                    }
+                }
+            });
+
+            const list = Array.from(map.values());
+            list.sort((a, b) => {
+                if (b.count !== a.count) return b.count - a.count; // Frequent first
+                return b.lastUsed - a.lastUsed; // Then newest first
+            });
+            return list;
+        }
+
+        function renderFrequentHistory() {
+            const container = document.getElementById('frequentHistoryList');
+            const countBadge = document.getElementById('historyPickCount');
+            if (!container) return;
+
+            frequentItemsCache = buildFrequentItems();
+            const query = (document.getElementById('manualName')?.value || '').trim().toLowerCase();
+
+            const filtered = query
+                ? frequentItemsCache.filter(item => item.name.toLowerCase().includes(query))
+                : frequentItemsCache;
+
+            const displayList = filtered.slice(0, 30);
+            if (countBadge) countBadge.textContent = `${filtered.length}種類`;
+
+            container.innerHTML = '';
+            if (displayList.length === 0) {
+                container.innerHTML = `<span class="text-[11px] text-slate-400">一致する履歴はありません</span>`;
+                return;
+            }
+
+            displayList.forEach((item, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.onclick = () => applyFrequentItem(item);
+                btn.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-300 text-slate-700 hover:text-emerald-800 transition shadow-2xs';
+                btn.innerHTML = `
+                    <span class="font-bold truncate max-w-[140px]">${escapeHtml(item.name)}</span>
+                    <span class="text-[10px] text-emerald-600 font-semibold">${item.calories}kcal</span>
+                    ${item.count > 1 ? `<span class="text-[9px] px-1 rounded bg-slate-100 text-slate-500 font-bold">${item.count}回</span>` : ''}
+                `;
+                container.appendChild(btn);
+            });
+        }
+
+        function applyFrequentItem(item) {
+            document.getElementById('manualName').value = item.name;
+            document.getElementById('manualCal').value = Math.round(item.calories);
+            document.getElementById('manualP').value = Number(item.protein).toFixed(1);
+            document.getElementById('manualF').value = Number(item.fat).toFixed(1);
+            document.getElementById('manualC').value = Number(item.carbs).toFixed(1);
+            document.getElementById('manualMemo').value = item.memo || '';
+            hideError();
         }
 
         // --- Google Sheets & Drive Cloud Sync Functions ---
@@ -700,6 +803,7 @@
                     }));
                     saveLocalRecords(allRecordsCache);
                     renderDailyView();
+                    renderFrequentHistory();
                     setSyncBadge('synced', `シート同期済 (${allRecordsCache.length}件)`);
                 } else {
                     throw new Error(data.message || 'データの取得に失敗しました');
@@ -726,6 +830,9 @@
                 const data = await res.json();
                 if (data.status !== 'ok') {
                     throw new Error(data.message || 'スプレッドシートへの書き込みに失敗しました');
+                }
+                if (data.imageError) {
+                    showError(`スプレッドシートには保存されましたが、写真のドライブ保存でエラーが発生しました: ${data.imageError}`);
                 }
                 setSyncBadge('synced', `シート同期済 (${allRecordsCache.length}件)`);
                 return { ok: true, imageUrl: data.imageUrl || '' };
@@ -838,6 +945,7 @@
                 tabPhoto.className = 'tab-inactive py-2 px-3 rounded-lg text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition';
                 manualArea.classList.remove('hidden');
                 photoArea.classList.add('hidden');
+                renderFrequentHistory();
             }
         }
 
@@ -1246,6 +1354,7 @@
             }
             saveLocalRecords(allRecordsCache);
             renderDailyView();
+            renderFrequentHistory();
         }
 
         async function saveAnalyzedItemsIndividually() {
@@ -1381,6 +1490,7 @@
             document.getElementById('manualF').value = '';
             document.getElementById('manualC').value = '';
             document.getElementById('manualMemo').value = '';
+            renderFrequentHistory();
         }
 
         // --- Render Daily Dashboard & History ---
@@ -1433,7 +1543,7 @@
             if (dayRecords.length === 0) {
                 listContainer.innerHTML = `
                     <div class="text-center py-8 text-slate-400 text-xs bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                        この日の食事記録はまだありません。上のフォームから写真解析または手入力で追加できます。
+                        この日の食事記録はまだありません。上のフォームから写真解析または手入力・履歴で追加できます。
                     </div>`;
                 return;
             }
@@ -1555,6 +1665,7 @@
             saveLocalRecords(allRecordsCache);
             closeEditModal();
             renderDailyView();
+            renderFrequentHistory();
 
             if (getGasUrl()) {
                 await postToCloud({ action: 'update', record: updated });
@@ -1566,6 +1677,7 @@
             allRecordsCache = allRecordsCache.filter(r => String(r.id) !== String(id));
             saveLocalRecords(allRecordsCache);
             renderDailyView();
+            renderFrequentHistory();
 
             if (getGasUrl()) {
                 await postToCloud({ action: 'delete', id: String(id) });
@@ -1752,6 +1864,7 @@
                         saveLocalRecords(allRecordsCache);
                         if (data.goalCal) localStorage.setItem(STORAGE_KEYS.GOAL_CAL, data.goalCal);
                         renderDailyView();
+                        renderFrequentHistory();
                         if (getGasUrl()) {
                             await postToCloud({ action: 'add', records: cleaned });
                         }
